@@ -55,6 +55,27 @@ const ASSET_SUBTITLES = {
   cash: "Emergency buffer",
 };
 
+const MIN_SIP = 500;
+const MAX_SIP = 5000000;
+const SIP_SLIDER_STEPS = 1000;
+
+function sliderToSip(pos) {
+  const t = Math.max(0, Math.min(1, pos / SIP_SLIDER_STEPS));
+  const raw = MIN_SIP * Math.pow(MAX_SIP / MIN_SIP, t);
+  let step = 50000;
+  if (raw < 10000) step = 500;
+  else if (raw < 100000) step = 1000;
+  else if (raw < 1000000) step = 10000;
+  return Math.max(MIN_SIP, Math.min(MAX_SIP, Math.round(raw / step) * step));
+}
+
+function sipToSlider(val) {
+  const clamped = Math.max(MIN_SIP, Math.min(MAX_SIP, val));
+  return Math.round(
+    (Math.log(clamped / MIN_SIP) / Math.log(MAX_SIP / MIN_SIP)) * SIP_SLIDER_STEPS
+  );
+}
+
 // SIP growth calculation with annual step-up and post-investment compounding wait period
 function calculateSipProjected(annualRate, initialMonthlySip, investYears, stepUpPercent = 0, waitYears = 0) {
   const investMonths = investYears * 12;
@@ -264,7 +285,7 @@ export default function Portfolio({ data, navigateTo }) {
   const activeAlloc = ALLOCATIONS[compareView] || ALLOCATIONS.Moderate;
 
   const [simEquity, setSimEquity] = useState(recom.equity);
-  const [sipAmount, setSipAmount] = useState(100000);
+  const [sipAmount, setSipAmount] = useState(10000);
   const [stepUpRate, setStepUpRate] = useState(10);
   const [years, setYears] = useState(10);
   const [waitYears, setWaitYears] = useState(5);
@@ -494,7 +515,7 @@ export default function Portfolio({ data, navigateTo }) {
               Step-Up SIP, Compounding & Inflation Calculator
             </h2>
             <p className="text-xs text-[var(--color-text-muted)]">
-              Adjust monthly SIP (₹1L–₹50L), annual step-up, investing & compounding wait years, expected inflation, and asset weights.
+              Adjust monthly SIP (₹500–₹50L), annual step-up, investing & compounding wait years, expected inflation, and asset weights.
             </p>
           </div>
 
@@ -505,15 +526,34 @@ export default function Portfolio({ data, navigateTo }) {
               <div>
                 <div className="flex justify-between items-center text-xs font-semibold mb-3">
                   <span className="text-[var(--color-text-secondary)]">Starting Monthly SIP Amount</span>
-                  <span className="text-lg font-bold text-[var(--color-accent)]" style={{ fontFamily: "var(--font-display)" }}>₹{sipAmount.toLocaleString("en-IN")}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-lg font-bold text-[var(--color-accent)]" style={{ fontFamily: "var(--font-display)" }}>
+                      ₹{sipAmount.toLocaleString("en-IN")}
+                    </span>
+                    <input
+                      type="number"
+                      min={MIN_SIP}
+                      max={MAX_SIP}
+                      step={500}
+                      value={sipAmount}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (!Number.isNaN(v)) setSipAmount(Math.max(0, Math.min(MAX_SIP, v)));
+                      }}
+                      onBlur={() => setSipAmount((v) => Math.max(MIN_SIP, Math.min(MAX_SIP, v || MIN_SIP)))}
+                      aria-label="Starting Monthly SIP Amount"
+                      className="w-24 px-2 py-1 text-xs text-right rounded border border-[var(--color-border)] bg-[rgba(15,15,15,0.6)] text-white focus:outline-none focus:border-[var(--color-accent)]"
+                    />
+                  </div>
                 </div>
                 <input
-                  type="range" min="100000" max="5000000" step="50000" value={sipAmount}
-                  onChange={(e) => setSipAmount(Number(e.target.value))}
+                  type="range" min="0" max={SIP_SLIDER_STEPS} step="1"
+                  value={sipToSlider(sipAmount)}
+                  onChange={(e) => setSipAmount(sliderToSip(Number(e.target.value)))}
                   className="slider-custom"
                 />
                 <div className="flex justify-between text-[10px] mt-1.5 text-[var(--color-text-muted)]">
-                  <span>₹1,00,000 (1L)</span>
+                  <span>₹500</span>
                   <span>₹50,00,000 (50L)</span>
                 </div>
               </div>
