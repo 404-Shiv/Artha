@@ -52,7 +52,7 @@ The Vite dev server proxies `/api` requests to `http://localhost:8000`.
 1. **Quiz** — User answers 15 financial health questions (one at a time).
 2. **Risk Engine** — Backend scores answers (15–45), classifies risk tier (Conservative / Moderate / Aggressive), and checks critical flags (no insurance, high debt).
 3. **AI Plan** — A personalized wealth plan via the "Artha" persona with guardrails for Indian financial products, insurance mandates, and debt clearance.
-4. **Display** — Frontend renders the Markdown plan with score visualization, flag alerts, and styled typography.
+4. **Display** — Frontend renders the Markdown plan with score visualization, flag alerts, and styled typography......make  it
 
 ## Tech Stack
 
