@@ -55,58 +55,79 @@ const ASSET_SUBTITLES = {
   cash: "Emergency buffer",
 };
 
-// SIP growth calculation
-function calculateSipProjected(annualRate, monthlySip, years) {
-  const months = years * 12;
+// SIP growth calculation with annual step-up and post-investment compounding wait period
+function calculateSipProjected(annualRate, initialMonthlySip, investYears, stepUpPercent = 0, waitYears = 0) {
+  const investMonths = investYears * 12;
+  const totalMonths = (investYears + waitYears) * 12;
   const r = annualRate / 100 / 12;
-  if (r === 0) {
-    const totalInvested = monthlySip * months;
-    return { invested: totalInvested, value: totalInvested, gain: 0 };
+  const stepUpFactor = 1 + stepUpPercent / 100;
+
+  let balance = 0;
+  let totalInvested = 0;
+  let investEndBalance = 0;
+
+  for (let m = 1; m <= totalMonths; m++) {
+    if (m <= investMonths) {
+      const yearIndex = Math.floor((m - 1) / 12);
+      const currentSip = initialMonthlySip * Math.pow(stepUpFactor, yearIndex);
+      balance = (balance + currentSip) * (1 + r);
+      totalInvested += currentSip;
+      if (m === investMonths) {
+        investEndBalance = balance;
+      }
+    } else {
+      balance = balance * (1 + r);
+    }
   }
-  const futureValue = monthlySip * ((Math.pow(1 + r, months) - 1) / r) * (1 + r);
-  const totalInvested = monthlySip * months;
-  const gain = Math.max(0, futureValue - totalInvested);
+
+  const gain = Math.max(0, balance - totalInvested);
   return {
-    invested: totalInvested,
-    value: Math.round(futureValue),
+    invested: Math.round(totalInvested),
+    value: Math.round(balance),
     gain: Math.round(gain),
+    investEndValue: Math.round(investEndBalance),
   };
 }
 
-// Generate SVG growth curve
-function generateGrowthPath(annualRate, monthlySip, years, width = 300, height = 120) {
-  const months = years * 12;
+// Generate SVG growth curve across investing + compounding phases
+function generateGrowthPath(annualRate, initialMonthlySip, investYears, stepUpPercent = 0, waitYears = 0, width = 300, height = 120) {
+  const investMonths = investYears * 12;
+  const totalMonths = (investYears + waitYears) * 12;
   const r = annualRate / 100 / 12;
-  const points = [];
-  const stepMonth = Math.max(1, Math.floor(months / 30));
+  const stepUpFactor = 1 + stepUpPercent / 100;
 
-  for (let m = 0; m <= months; m += stepMonth) {
-    if (r === 0) {
-      points.push(monthlySip * m);
+  const monthlyBalances = [0];
+  let balance = 0;
+  for (let m = 1; m <= totalMonths; m++) {
+    if (m <= investMonths) {
+      const yearIndex = Math.floor((m - 1) / 12);
+      const currentSip = initialMonthlySip * Math.pow(stepUpFactor, yearIndex);
+      balance = (balance + currentSip) * (1 + r);
     } else {
-      const fv = m === 0 ? 0 : monthlySip * ((Math.pow(1 + r, m) - 1) / r) * (1 + r);
-      points.push(fv);
+      balance = balance * (1 + r);
     }
+    monthlyBalances.push(balance);
   }
 
-  // Ensure last point is exactly final value
-  if (months % stepMonth !== 0) {
-    if (r === 0) {
-      points.push(monthlySip * months);
-    } else {
-      const fv = monthlySip * ((Math.pow(1 + r, months) - 1) / r) * (1 + r);
-      points.push(fv);
-    }
+  const stepMonth = Math.max(1, Math.floor(totalMonths / 30));
+  const sampleMonths = new Set([0, totalMonths]);
+  if (investMonths > 0 && investMonths < totalMonths) {
+    sampleMonths.add(investMonths);
   }
+  for (let m = 0; m <= totalMonths; m += stepMonth) {
+    sampleMonths.add(m);
+  }
+  const sortedMonths = Array.from(sampleMonths).sort((a, b) => a - b);
+  const points = sortedMonths.map((m) => monthlyBalances[m]);
 
   const maxVal = Math.max(...points) || 1;
-  const stepX = width / (points.length - 1);
 
   let path = "";
   let areaPath = "";
-  const coords = points.map((v, i) => ({
-    x: i * stepX,
-    y: height - (v / maxVal) * (height - 10) - 5,
+  const coords = sortedMonths.map((m, i) => ({
+    month: m,
+    x: totalMonths > 0 ? (m / totalMonths) * width : 0,
+    y: height - (points[i] / maxVal) * (height - 10) - 5,
   }));
 
   coords.forEach((pt, i) => {
@@ -122,7 +143,8 @@ function generateGrowthPath(annualRate, monthlySip, years, width = 300, height =
   });
 
   areaPath += ` L ${coords[coords.length - 1].x} ${height} Z`;
-  return { path, areaPath, coords, maxVal };
+  const investEndX = totalMonths > 0 ? (investMonths / totalMonths) * width : width;
+  return { path, areaPath, coords, maxVal, investEndX };
 }
 
 // Donut Chart
@@ -242,8 +264,10 @@ export default function Portfolio({ data, navigateTo }) {
   const activeAlloc = ALLOCATIONS[compareView] || ALLOCATIONS.Moderate;
 
   const [simEquity, setSimEquity] = useState(recom.equity);
-  const [sipAmount, setSipAmount] = useState(10000);
+  const [sipAmount, setSipAmount] = useState(100000);
+  const [stepUpRate, setStepUpRate] = useState(10);
   const [years, setYears] = useState(10);
+  const [waitYears, setWaitYears] = useState(5);
   const [inflationRate, setInflationRate] = useState(6);
 
   const [simAllocation, setSimAllocation] = useState({
@@ -278,15 +302,17 @@ export default function Portfolio({ data, navigateTo }) {
       simAllocation.gold * 9.0 +
       simAllocation.cash * 4.5) / 100;
 
-  const simResult = calculateSipProjected(weightedReturn, sipAmount, years);
+  const totalYears = years + waitYears;
+
+  const simResult = calculateSipProjected(weightedReturn, sipAmount, years, stepUpRate, waitYears);
 
   const inflationAdjustedValue = Math.round(
-    simResult.value / Math.pow(1 + inflationRate / 100, years)
+    simResult.value / Math.pow(1 + inflationRate / 100, totalYears)
   );
 
   const growthData = useMemo(
-    () => generateGrowthPath(weightedReturn, sipAmount, years),
-    [weightedReturn, sipAmount, years]
+    () => generateGrowthPath(weightedReturn, sipAmount, years, stepUpRate, waitYears),
+    [weightedReturn, sipAmount, years, stepUpRate, waitYears]
   );
 
   let diversificationRating = "Optimal";
@@ -465,10 +491,10 @@ export default function Portfolio({ data, navigateTo }) {
               className="text-xl font-bold mt-3 mb-1 text-white"
               style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.02em" }}
             >
-              SIP, Return & Inflation Calculator
+              Step-Up SIP, Compounding & Inflation Calculator
             </h2>
             <p className="text-xs text-[var(--color-text-muted)]">
-              Adjust monthly SIP, investment duration, expected inflation, and asset weights to project future purchasing power.
+              Adjust monthly SIP (₹1L–₹50L), annual step-up, investing & compounding wait years, expected inflation, and asset weights.
             </p>
           </div>
 
@@ -478,24 +504,41 @@ export default function Portfolio({ data, navigateTo }) {
               {/* SIP Amount Slider */}
               <div>
                 <div className="flex justify-between items-center text-xs font-semibold mb-3">
-                  <span className="text-[var(--color-text-secondary)]">Monthly SIP Amount</span>
+                  <span className="text-[var(--color-text-secondary)]">Starting Monthly SIP Amount</span>
                   <span className="text-lg font-bold text-[var(--color-accent)]" style={{ fontFamily: "var(--font-display)" }}>₹{sipAmount.toLocaleString("en-IN")}</span>
                 </div>
                 <input
-                  type="range" min="1000" max="100000" step="1000" value={sipAmount}
+                  type="range" min="100000" max="5000000" step="50000" value={sipAmount}
                   onChange={(e) => setSipAmount(Number(e.target.value))}
                   className="slider-custom"
                 />
                 <div className="flex justify-between text-[10px] mt-1.5 text-[var(--color-text-muted)]">
-                  <span>₹1,000</span>
-                  <span>₹1,00,000</span>
+                  <span>₹1,00,000 (1L)</span>
+                  <span>₹50,00,000 (50L)</span>
                 </div>
               </div>
 
-              {/* Years Slider */}
+              {/* Annual Step-Up Slider */}
               <div>
                 <div className="flex justify-between items-center text-xs font-semibold mb-3">
-                  <span className="text-[var(--color-text-secondary)]">Investment Duration</span>
+                  <span className="text-[var(--color-text-secondary)]">Annual SIP Step-Up</span>
+                  <span className="text-lg font-bold text-[var(--color-accent)]" style={{ fontFamily: "var(--font-display)" }}>{stepUpRate}% / yr</span>
+                </div>
+                <input
+                  type="range" min="0" max="30" step="1" value={stepUpRate}
+                  onChange={(e) => setStepUpRate(Number(e.target.value))}
+                  className="slider-custom"
+                />
+                <div className="flex justify-between text-[10px] mt-1.5 text-[var(--color-text-muted)]">
+                  <span>0% (Flat SIP)</span>
+                  <span>30% / yr</span>
+                </div>
+              </div>
+
+              {/* Investing Years Slider */}
+              <div>
+                <div className="flex justify-between items-center text-xs font-semibold mb-3">
+                  <span className="text-[var(--color-text-secondary)]">Investing Period (Active SIP)</span>
                   <span className="text-lg font-bold text-[var(--color-accent)]" style={{ fontFamily: "var(--font-display)" }}>{years} Years</span>
                 </div>
                 <input
@@ -505,6 +548,23 @@ export default function Portfolio({ data, navigateTo }) {
                 />
                 <div className="flex justify-between text-[10px] mt-1.5 text-[var(--color-text-muted)]">
                   <span>1 Year</span>
+                  <span>30 Years</span>
+                </div>
+              </div>
+
+              {/* Waiting / Compounding Years Slider */}
+              <div>
+                <div className="flex justify-between items-center text-xs font-semibold mb-3">
+                  <span className="text-[var(--color-text-secondary)]">Waiting Period (Pure Compounding)</span>
+                  <span className="text-lg font-bold text-[var(--color-accent)]" style={{ fontFamily: "var(--font-display)" }}>{waitYears} Years</span>
+                </div>
+                <input
+                  type="range" min="0" max="30" step="1" value={waitYears}
+                  onChange={(e) => setWaitYears(Number(e.target.value))}
+                  className="slider-custom"
+                />
+                <div className="flex justify-between text-[10px] mt-1.5 text-[var(--color-text-muted)]">
+                  <span>0 Years (No Wait)</span>
                   <span>30 Years</span>
                 </div>
               </div>
@@ -600,6 +660,13 @@ export default function Portfolio({ data, navigateTo }) {
                     stroke="var(--color-accent)"
                   />
 
+                  {waitYears > 0 && (
+                    <line
+                      x1={growthData.investEndX} y1="0" x2={growthData.investEndX} y2="120"
+                      stroke="rgba(255,255,255,0.35)" strokeWidth="1" strokeDasharray="3 3"
+                    />
+                  )}
+
                   {growthData.coords.length > 0 && (
                     <circle
                       cx={growthData.coords[growthData.coords.length - 1].x}
@@ -618,8 +685,10 @@ export default function Portfolio({ data, navigateTo }) {
                 </svg>
                 <div className="flex justify-between text-[9px] mt-1 text-[var(--color-text-muted)]">
                   <span>Year 0</span>
-                  <span>Year {Math.round(years / 2)}</span>
-                  <span>Year {years}</span>
+                  <span>
+                    {waitYears > 0 ? `SIP Ends (Yr ${years})` : `Year ${Math.round(totalYears / 2)}`}
+                  </span>
+                  <span>Year {totalYears}</span>
                 </div>
               </div>
             </div>
@@ -650,7 +719,9 @@ export default function Portfolio({ data, navigateTo }) {
 
               <div className="flex flex-col gap-3">
                 <div className="text-[10px] uppercase font-bold tracking-wider text-[var(--color-text-muted)]" style={{ fontFamily: "var(--font-display)" }}>
-                  {years}-Year Projection (SIP)
+                  {waitYears > 0
+                    ? `${totalYears}-Year Projection (${years}Y Invest + ${waitYears}Y Wait)`
+                    : `${years}-Year Projection (SIP)`}
                 </div>
 
                 <div>
@@ -677,6 +748,14 @@ export default function Portfolio({ data, navigateTo }) {
                       +₹{simResult.gain.toLocaleString("en-IN")}
                     </span>
                   </div>
+                  {waitYears > 0 && (
+                    <div className="flex justify-between items-center border-t border-[var(--color-border)] pt-1.5 mt-1.5">
+                      <span className="text-[var(--color-text-secondary)]">After {years}Y Investing:</span>
+                      <span className="font-semibold text-[var(--color-text-secondary)]">
+                        ₹{simResult.investEndValue.toLocaleString("en-IN")}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between items-center border-t border-[var(--color-border)] pt-1.5 mt-1.5">
                     <span className="text-[var(--color-text-secondary)]">Adjusted for Inflation ({inflationRate}%):</span>
                     <span className="font-bold text-white">
@@ -687,7 +766,7 @@ export default function Portfolio({ data, navigateTo }) {
               </div>
 
               <p className="text-[9px] text-center leading-relaxed mt-4 text-[var(--color-text-muted)]">
-                Monthly SIP of ₹{sipAmount.toLocaleString("en-IN")} for {years * 12} months. Equity 13.5%, Debt 7.2%, Gold 9.0%, Cash 4.5% p.a.
+                Starting SIP ₹{sipAmount.toLocaleString("en-IN")}/mo{stepUpRate > 0 ? ` (+${stepUpRate}%/yr step-up)` : ""} for {years} yrs{waitYears > 0 ? `, then ${waitYears} yrs pure compounding` : ""}. Equity 13.5%, Debt 7.2%, Gold 9.0%, Cash 4.5% p.a.
               </p>
             </div>
           </div>

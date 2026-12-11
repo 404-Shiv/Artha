@@ -765,9 +765,6 @@ a, button, select, input, [role="button"], .option-btn, .btn-ghost, .btn-primary
   100% { transform: scale(1); opacity: 1; }
 }
 
-/* ================================================================== */
-/*  SECTION TRANSITION                                                 */
-/* ================================================================== */
 
 .section-transition {
   position: fixed;
@@ -788,9 +785,6 @@ a, button, select, input, [role="button"], .option-btn, .btn-ghost, .btn-primary
   100% { opacity: 0; }
 }
 
-/* ================================================================== */
-/*  CONFETTI                                                           */
-/* ================================================================== */
 
 .confetti-container {
   position: fixed; inset: 0;
@@ -807,9 +801,6 @@ a, button, select, input, [role="button"], .option-btn, .btn-ghost, .btn-primary
   100% { transform: translateY(105vh) rotate(720deg); opacity: 0; }
 }
 
-/* ================================================================== */
-/*  ALLOCATION & DONUT                                                 */
-/* ================================================================== */
 
 .allocation-bar-container {
   height: 24px;
@@ -832,9 +823,6 @@ a, button, select, input, [role="button"], .option-btn, .btn-ghost, .btn-primary
   stroke-width: 28;
 }
 
-/* ================================================================== */
-/*  SLIDER                                                             */
-/* ================================================================== */
 
 .slider-custom {
   -webkit-appearance: none;
@@ -855,9 +843,6 @@ a, button, select, input, [role="button"], .option-btn, .btn-ghost, .btn-primary
 }
 .slider-custom::-webkit-slider-thumb:hover { transform: scale(1.2); }
 
-/* ================================================================== */
-/*  INSTRUMENT CARDS                                                   */
-/* ================================================================== */
 
 .instrument-card {
   background: var(--color-bg-card);
