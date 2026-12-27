@@ -4,12 +4,15 @@ Artha — FastAPI Backend
 Single entry-point for the financial advisory API.
 """
 
+import os
+
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from dotenv import load_dotenv
+from pydantic import BaseModel, Field
 
-from risk_engine import QuizAnswers, evaluate
 from llm_service import generate_financial_plan, summarize_plan
+from risk_engine import QuizAnswers, evaluate
 
 # Load .env for GEMINI_API_KEY
 load_dotenv()
@@ -24,12 +27,18 @@ app = FastAPI(
     version="1.0.0",
 )
 
-# CORS — allow the React dev server and any origin during development
+# CORS — read allowed origins from env, defaulting to local Vite dev servers
+_raw_origins = os.getenv(
+    "CORS_ORIGINS",
+    "http://localhost:5173,http://127.0.0.1:5173",
+)
+_allowed_origins = [o.strip() for o in _raw_origins.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_origins=_allowed_origins,
+    allow_credentials="*" not in _allowed_origins,
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -38,12 +47,10 @@ app.add_middleware(
 # Request models
 # ---------------------------------------------------------------------------
 
-from pydantic import BaseModel
-
-
 class SummarizeRequest(BaseModel):
     """Request body for the summarize endpoint."""
-    plan: str
+
+    plan: str = Field(..., min_length=1, max_length=50_000)
 
 
 # ---------------------------------------------------------------------------
@@ -98,7 +105,7 @@ async def evaluate_risk(answers: QuizAnswers):
     except Exception as exc:
         raise HTTPException(
             status_code=503,
-            detail=f"Gemini API error: {exc}"
+            detail=f"Gemini API error: {exc}",
         )
 
     # 3. Return combined response with structured plan
@@ -118,12 +125,15 @@ async def summarize(req: SummarizeRequest):
     Request:  { "plan": "...full markdown or JSON text..." }
     Response: { "short_plan": "...condensed markdown..." }
     """
+    cleaned_plan = req.plan.strip()
+    if not cleaned_plan:
+        raise HTTPException(status_code=422, detail="Plan text cannot be blank.")
+
     try:
-        short = await summarize_plan(req.plan)
+        short = await summarize_plan(cleaned_plan)
     except Exception as exc:
         raise HTTPException(
             status_code=503,
-            detail=f"Summarizer API error: {exc}"
+            detail=f"Summarizer API error: {exc}",
         )
     return {"short_plan": short}
-
